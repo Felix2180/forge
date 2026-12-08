@@ -1046,9 +1046,11 @@ fn find_rustup_toolchain(rustup_home: &Path, selected: Option<(&str, Source)>, p
     }
     // Only if it is installed (no rustup, which would install it): the
     // plugin's rustc stays there when `rustup update` replaces `nightly`/`stable`.
+    // Not one for another host (a plugin left from an x86_64 toolchain under
+    // Rosetta): this `forge` cannot load it, and its rustc builds for that host.
     for plugin in plugins {
         let pinned = Marker::read(plugin).and_then(|m| m.toolchain);
-        if let Some(tc) = pinned.and_then(|name| direct(&name, Source::Marker)) {
+        if let Some(tc) = pinned.and_then(|name| direct(&name, Source::Marker)).filter(|tc| tc.host() == HOST_TARGET) {
             return Ok(tc);
         }
     }
@@ -1079,7 +1081,7 @@ fn toolchain_with_driver(rustup_home: &Path, driver: &str) -> Option<Toolchain> 
         let minor = short.as_bytes().first().is_some_and(u8::is_ascii_digit);
         (!pinned, !minor, name)
     });
-    dirs.iter().find_map(|dir| Toolchain::in_dir(dir, Source::Plugin))
+    dirs.iter().find_map(|dir| Toolchain::in_dir(dir, Source::Plugin).filter(|tc| tc.host() == HOST_TARGET))
 }
 
 fn has_driver(sysroot: &Path, driver: &str) -> bool {
@@ -5298,6 +5300,44 @@ mod tests {
         fs::remove_file(version_marker(&plugin)).unwrap();
         assert_eq!(default().source, Source::Plugin);
         assert!(plugin_mismatch(&plugin, &nightly).unwrap().contains("rustc_driver-0123456789abcdef"));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plugin_for_another_host_does_not_pick_the_toolchain() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = store::test_dir("rustup-foreign-plugin");
+        let driver = "rustc_driver-0123456789abcdef";
+        // A toolchain left from another host (x86_64 under Rosetta), and this host's nightly.
+        let foreign = "nightly-2026-11-13-other-host";
+        for (dir, host) in [(foreign.to_string(), "other-host"), (format!("nightly-{HOST_TARGET}"), HOST_TARGET)] {
+            let bin = home.join("toolchains").join(&dir).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            if host != HOST_TARGET {
+                fs::create_dir_all(bin.with_file_name("lib")).unwrap();
+                fs::write(bin.with_file_name("lib").join(format!("lib{driver}.dylib")), "").unwrap();
+            }
+            let rustc = bin.join("rustc");
+            fs::write(&rustc, format!("#!/bin/sh\necho 'rustc 1.102.0-nightly'\necho 'host: {host}'\necho 'release: 1.102.0-nightly'\n")).unwrap();
+            fs::write(bin.join("cargo"), "#!/bin/sh\necho 'cargo 1.102.0-nightly'\n").unwrap();
+            for tool in [rustc, bin.join("cargo")] {
+                fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let plugin = home.join(PLUGIN);
+        let marker = Marker { version: "rustc 1.102.0-nightly\nhost: other-host\n".into(), toolchain: Some(foreign.into()) };
+        fs::write(&plugin, "plugin").unwrap();
+        fs::write(version_marker(&plugin), marker.to_text()).unwrap();
+        let chosen = || find_rustup_toolchain(&home, None, std::slice::from_ref(&plugin), None).unwrap();
+        // Neither the toolchain its marker pins...
+        let tc = chosen();
+        assert_eq!((tc.source, tc.host()), (Source::Nightly, HOST_TARGET));
+        // ...nor the one it links against.
+        fs::remove_file(version_marker(&plugin)).unwrap();
+        fs::write(&plugin, format!("rustc_driver-x \0@rpath/lib{driver}.dylib\0")).unwrap();
+        let tc = chosen();
+        assert_eq!((tc.source, tc.host()), (Source::Nightly, HOST_TARGET));
         fs::remove_dir_all(home).unwrap();
     }
 
