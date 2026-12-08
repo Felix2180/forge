@@ -113,8 +113,34 @@ use crate::store::{self, Manifest, Method, Output, Store};
 #[cfg(not(any(
     all(windows, target_arch = "x86_64", any(target_env = "gnu", target_env = "msvc")),
     all(target_os = "linux", target_env = "gnu", any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_os = "macos", target_arch = "x86_64"),
 )))]
 pub const HOST_TARGET: &str = "aarch64-apple-darwin";
+// Not a plugin host, but a Forge built by an x86_64 toolchain (under
+// Rosetta on Apple silicon) must still name the host it runs on.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub const HOST_TARGET: &str = "x86_64-apple-darwin";
+
+// On macOS the fallback above must not stand for a Mac of the other
+// architecture: doctor and the toolchain checks would name the wrong host.
+#[cfg(target_os = "macos")]
+const _: () = assert!(starts_with(HOST_TARGET, std::env::consts::ARCH), "HOST_TARGET names another architecture");
+
+#[cfg(target_os = "macos")]
+const fn starts_with(s: &str, prefix: &str) -> bool {
+    let (s, prefix) = (s.as_bytes(), prefix.as_bytes());
+    if s.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < prefix.len() {
+        if s[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "aarch64"))]
 pub const HOST_TARGET: &str = "aarch64-unknown-linux-gnu";
 #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
