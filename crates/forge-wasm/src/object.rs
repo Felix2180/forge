@@ -1037,13 +1037,15 @@ pub fn write(
 
     // 16. Custom section: 'target_features'.
     let mut features: Vec<&str> = vec![
-        "bulk-memory",
         "call-indirect-overlong",
         "mutable-globals",
         "nontrapping-fptoint",
         "reference-types",
         "sign-ext",
     ];
+    if !decls.wasm_no_bulk_memory {
+        features.insert(0, "bulk-memory");
+    }
     if uses_simd {
         features.push("simd128");
     }

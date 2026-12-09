@@ -3208,6 +3208,16 @@ impl<'a> LowerCx<'a> {
             }
             InstData::MemOp { kind, args } => {
                 let [dst, src_or_byte, len] = args;
+                let lc = match kind {
+                    MemOpKind::Copy => LibCall::Memcpy,
+                    MemOpKind::Move => LibCall::Memmove,
+                    MemOpKind::Set => LibCall::Memset,
+                };
+                // Without bulk memory, call the C function, except from
+                // the function of that name (which would call itself).
+                if self.decls.wasm_no_bulk_memory && self.func.name != lc.symbol_name() {
+                    return self.emit_call(&libcall_sig(lc), CallTarget::Lib(lc), &args, &[]);
+                }
                 self.emit_local_get(self.slot(dst).lo);
                 self.emit_local_get(self.slot(src_or_byte).lo);
                 self.emit_local_get(self.slot(len).lo);

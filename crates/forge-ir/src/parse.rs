@@ -617,6 +617,7 @@ pub fn parse_module(src: &str) -> Result<Module, ParseError> {
             match kw {
                 "ptr32" => m.decls.ptr_32 = true,
                 "wasm_simd" => m.decls.wasm_simd = true,
+                "wasm_no_bulk_memory" => m.decls.wasm_no_bulk_memory = true,
                 "unwind" => m.decls.unwind = true,
                 "no_trap_after_noreturn" => m.decls.no_trap_after_noreturn = true,
                 "unreachable_traps" => m.decls.unreachable_traps = true,

@@ -334,6 +334,7 @@ impl FunctionCache {
                 | ((d.commute_float_nans as u8) << 6)
                 | ((d.msvc_eh as u8) << 7);
             w.u8(flags);
+            w.u8(d.wasm_no_bulk_memory as u8);
             if let Some(p) = d.personality {
                 w.varu32(p.0);
             }

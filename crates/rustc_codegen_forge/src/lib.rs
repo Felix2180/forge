@@ -239,13 +239,15 @@ impl CodegenBackend for ForgeCodegenBackend {
             Arch::X86_64 => vec![Symbol::intern("x87"), Symbol::intern("fxsr"), Symbol::intern("sse"), sym::sse2],
             Arch::Wasm32 => {
                 let mut features = vec![
-                    Symbol::intern("bulk-memory"),
                     Symbol::intern("multivalue"),
                     Symbol::intern("mutable-globals"),
                     Symbol::intern("nontrapping-fptoint"),
                     Symbol::intern("reference-types"),
                     Symbol::intern("sign-ext"),
                 ];
+                if wasm_bulk_memory_enabled(sess) {
+                    features.push(Symbol::intern("bulk-memory"));
+                }
                 // One answer for `cfg(target_feature = "simd128")` and the
                 // vectorizers (`base.rs` reads it back from the session).
                 if wasm_simd_enabled(sess) {
@@ -779,6 +781,39 @@ pub(crate) fn wasm_simd_enabled(sess: &InitSession) -> bool {
         }
     }
     on
+}
+
+/// wasm32 `bulk-memory` (what `cfg(target_feature)` sees): on unless
+/// `-Ctarget-cpu=mvp` or `-Ctarget-feature=-bulk-memory` turns it off, the
+/// last of `+bulk-memory`/`-bulk-memory` winning, as with LLVM.
+pub(crate) fn wasm_bulk_memory_enabled(sess: &InitSession) -> bool {
+    let cpu = sess.opts.cg.target_cpu.as_deref().unwrap_or(sess.target.cpu.as_ref());
+    wasm_bulk_memory(cpu, &sess.target.features, &sess.opts.cg.target_feature).0
+}
+
+/// Whether wasm32 copies and fills may use `memory.copy`/`memory.fill`:
+/// `bulk-memory` or `bulk-memory-opt` is on. As with LLVM, `-bulk-memory`
+/// alone leaves `bulk-memory-opt` (on by default) on; without either, copies
+/// and fills call `memcpy`/`memmove`/`memset`.
+pub(crate) fn wasm_bulk_memory_ops_enabled(sess: &Session) -> bool {
+    let cpu = sess.opts.cg.target_cpu.as_deref().unwrap_or(sess.target.cpu.as_ref());
+    let (bulk, opt) = wasm_bulk_memory(cpu, &sess.target.features, &sess.opts.cg.target_feature);
+    bulk || opt
+}
+
+/// `(bulk-memory, bulk-memory-opt)`. `+bulk-memory` implies `bulk-memory-opt`.
+fn wasm_bulk_memory(cpu: &str, target_features: &str, cg_features: &str) -> (bool, bool) {
+    let (mut bulk, mut opt) = (cpu != "mvp", cpu != "mvp");
+    for f in target_features.split(',').chain(cg_features.split(',')) {
+        match f.trim() {
+            "+bulk-memory" => (bulk, opt) = (true, true),
+            "-bulk-memory" => bulk = false,
+            "+bulk-memory-opt" => opt = true,
+            "-bulk-memory-opt" => opt = false,
+            _ => {}
+        }
+    }
+    (bulk, opt)
 }
 
 pub(crate) fn env_flag(name: &str) -> bool {

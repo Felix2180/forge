@@ -1285,6 +1285,29 @@ fn contains(code: &[u8], pat: &[u8]) -> bool {
 }
 
 #[test]
+fn no_bulk_memory_copies_and_fills_call_libc() {
+    use forge_codegen::{LibCall, RelocTarget};
+    let body = "(i32, i32, i32, i8) export {\nblock0(d: i32, s: i32, n: i32, b: i8):\n  memcpy d, s, n\n  memmove d, s, n\n  memset d, b, n\n  return\n}\n";
+    let bulk = lowered(&format!("func @f{body}"));
+    assert!(contains(&bulk.code, &[0xfc, 0x0a]) && contains(&bulk.code, &[0xfc, 0x0b]), "{:02x?}", bulk.code);
+    assert!(bulk.relocs.is_empty());
+
+    let mvp = lowered(&format!("wasm_no_bulk_memory\nfunc @f{body}"));
+    assert!(!contains(&mvp.code, &[0xfc, 0x0a]) && !contains(&mvp.code, &[0xfc, 0x0b]), "{:02x?}", mvp.code);
+    let calls: Vec<_> = mvp.relocs.iter().map(|r| r.target).collect();
+    assert_eq!(
+        calls,
+        [LibCall::Memcpy, LibCall::Memmove, LibCall::Memset].map(RelocTarget::LibCall),
+        "{:?}",
+        mvp.relocs
+    );
+
+    // `memset` itself keeps `memory.fill` rather than calling itself.
+    let own = lowered(&format!("wasm_no_bulk_memory\nfunc @memset{body}"));
+    assert!(contains(&own.code, &[0xfc, 0x0b]), "{:02x?}", own.code);
+}
+
+#[test]
 fn single_use_values_stay_on_the_operand_stack() {
     // No local at all: `local.get 0; local.get 1; i32.add; end`.
     let add = lowered("func @add(i32, i32) -> i32 export {\nblock0(a: i32, b: i32):\n  r = iadd a, b\n  return r\n}\n");

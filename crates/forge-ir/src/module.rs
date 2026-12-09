@@ -533,6 +533,11 @@ pub struct ModuleDecls {
     /// feature, so it agrees with `cfg(target_feature = "simd128")`.
     #[serde(skip)]
     pub wasm_simd: bool,
+    /// wasm32: neither `bulk-memory` nor `bulk-memory-opt` is enabled, so
+    /// copies and fills call `memcpy`/`memmove`/`memset` instead of using
+    /// `memory.copy`/`memory.fill` (as with LLVM).
+    #[serde(skip)]
+    pub wasm_no_bulk_memory: bool,
     /// Enables x86-64-specific cost decisions in the optimizer.
     #[serde(skip)]
     pub x86_64: bool,
@@ -894,6 +899,7 @@ pub fn try_merge_modules(mods: Vec<Module>) -> Result<Module, String> {
     out.decls.ptr_32 = mods.first().is_some_and(|m| m.decls.ptr_32);
     // The first module's (the crate being compiled, for the link step).
     out.decls.wasm_simd = mods.first().is_some_and(|m| m.decls.wasm_simd);
+    out.decls.wasm_no_bulk_memory = mods.first().is_some_and(|m| m.decls.wasm_no_bulk_memory);
     // Conservative AND: only allow commuting NaN payloads when every input
     // module opts in, so a strict module cannot lose NaN operand ordering.
     out.decls.commute_float_nans = !mods.is_empty() && mods.iter().all(|m| m.decls.commute_float_nans);

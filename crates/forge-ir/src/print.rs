@@ -151,6 +151,9 @@ fn write_decls(out: &mut String, d: &ModuleDecls, has_body: impl Fn(FuncId) -> b
     if d.wasm_simd {
         writeln!(out, "wasm_simd")?;
     }
+    if d.wasm_no_bulk_memory {
+        writeln!(out, "wasm_no_bulk_memory")?;
+    }
     if d.unwind {
         writeln!(out, "unwind")?;
     }

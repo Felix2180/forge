@@ -637,6 +637,23 @@ fn wasm_simd_survives_text_wire_merge_and_cache_keys() {
 }
 
 #[test]
+fn wasm_no_bulk_memory_survives_text_wire_merge_and_cache_keys() {
+    let source = "ptr32\nwasm_no_bulk_memory\nfunc @f() export {\nblock0:\n  return\n}\n";
+    let m = parse_module(source).unwrap();
+    assert!(m.decls.wasm_no_bulk_memory);
+    assert!(module_to_string(&m).starts_with("ptr32\nwasm_no_bulk_memory\n"));
+    let payload = crate::sidecar::encode_wire_module(&m).unwrap();
+    assert!(crate::sidecar::decode_wire_module(&payload).unwrap().decls.wasm_no_bulk_memory);
+    let bulk = parse_module(&source.replace("wasm_no_bulk_memory\n", "")).unwrap();
+    let payload = crate::sidecar::encode_wire_module(&bulk).unwrap();
+    assert!(!crate::sidecar::decode_wire_module(&payload).unwrap().decls.wasm_no_bulk_memory);
+    assert!(crate::try_merge_modules(vec![m.clone(), bulk.clone()]).unwrap().decls.wasm_no_bulk_memory);
+    assert!(!crate::try_merge_modules(vec![bulk.clone(), m.clone()]).unwrap().decls.wasm_no_bulk_memory);
+    let digest = |m: &crate::Module| crate::body_cache::module_digest(m, "k").unwrap();
+    assert_ne!(digest(&m), digest(&bulk));
+}
+
+#[test]
 fn wire_function_decl_rejects_reserved_flag() {
     let m = parse_module("decl @f() import\n").unwrap();
     let mut bytes = Vec::new();
@@ -714,7 +731,7 @@ fn commute_float_nans_roundtrips_through_text_wire_merge_and_cache() {
     assert!(crate::wire::read_module_decls(&mut crate::wire::Reader::new(&decl_bytes)).is_ok());
     // Last byte of an empty-home/no-debug decl is `home` len (0), preceded by `flags2`.
     let flags2_idx = decl_bytes.len() - 2;
-    decl_bytes[flags2_idx] |= 0x02;
+    decl_bytes[flags2_idx] |= 0x04;
     assert!(crate::wire::read_module_decls(&mut crate::wire::Reader::new(&decl_bytes)).is_err());
 
     // Merge uses conservative AND for `commute_float_nans`.
