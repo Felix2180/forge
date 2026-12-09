@@ -839,6 +839,11 @@ pub fn cmd(args: &[String]) -> i32 {
         }
     }
     let t = parse_log(&text);
+    // Cargo refused the build before starting rustc (an unknown flag, no
+    // Cargo.toml): its own error says why, and there is nothing to time.
+    if code != 0 && o.from_log.is_none() && t.units.is_empty() && t.natives.is_empty() {
+        return code;
+    }
     let s = summarize(&t, cpus());
     if let Some(p) = &o.html {
         match std::fs::write(p, render_html(&t, &s)) {
