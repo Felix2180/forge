@@ -22,6 +22,11 @@ use crate::place::{CPlace, CValue, Pointer};
 /// IR type used to pass a SIMD vector of this layout in a register.
 pub(crate) fn simd_abi_type(tcx: ty::TyCtxt<'_>, layout: TyAndLayout<'_>) -> Type {
     match layout.size.bytes() {
+        // Vectors smaller than a register (`Simd<u8, 4>`, `Simd<i16, 2>`,
+        // ...) are handled lane by lane; in a value they are just their bits.
+        1 => Type::I8,
+        2 => Type::I16,
+        4 => Type::I32,
         8 => Type::F64,
         16 => Type::V128,
         n => tcx.dcx().fatal(format!(

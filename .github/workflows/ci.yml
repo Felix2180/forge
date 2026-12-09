@@ -153,6 +153,11 @@ jobs:
           PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
         run: tests/run_simd_transcendental.sh
 
+      - name: Test SIMD vectors smaller than 8 bytes
+        env:
+          PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
+        run: tests/run_simd_small_vectors.sh
+
       - name: tests/run_wasm.sh
         env:
           PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
