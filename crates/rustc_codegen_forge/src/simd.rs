@@ -1861,6 +1861,42 @@ pub(crate) fn codegen_simd_intrinsic_call<'tcx>(
             }
             finish_dest(fx, d);
         }
+        // `a` is the high half and `b` the low half of a double-width lane
+        // shifted by `s` (in `0..BITS`): `(a << s) | (b >> (BITS - s))` for
+        // the left shift and `(a << (BITS - s)) | (b >> s)` for the right one.
+        // A shift of zero gives `a` (left) or `b` (right) unchanged.
+        "simd_funnel_shl" | "simd_funnel_shr" => {
+            let (x, y, z) = (op(fx, 0), op(fx, 1), op(fx, 2));
+            let l = lanes(fx, x.layout().ty);
+            let (px, py, pz) = (mem(fx, x), mem(fx, y), mem(fx, z));
+            let d = dest(fx, ret);
+            let bits = i64::from(l.ty.bits());
+            for i in 0..l.count {
+                let a = read_lane(fx, px, &l, i);
+                let b = read_lane(fx, py, &l, i);
+                let s = read_lane(fx, pz, &l, i);
+                let s = fx.bcx.band_imm(s, bits - 1);
+                let width = fx.bcx.iconst(l.ty, bits);
+                let rest = fx.bcx.isub(width, s);
+                // `rest` is `BITS` when `s` is zero: shift in two steps so
+                // that no shift reaches the lane width.
+                let one = fx.bcx.iconst(l.ty, 1);
+                let rest = fx.bcx.isub(rest, one);
+                let v = if n == "simd_funnel_shl" {
+                    let hi = fx.bcx.ishl(a, s);
+                    let lo = fx.bcx.ushr(b, one);
+                    let lo = fx.bcx.ushr(lo, rest);
+                    fx.bcx.bor(hi, lo)
+                } else {
+                    let lo = fx.bcx.ushr(b, s);
+                    let hi = fx.bcx.ishl(a, one);
+                    let hi = fx.bcx.ishl(hi, rest);
+                    fx.bcx.bor(hi, lo)
+                };
+                write_lane(fx, d.ptr, &l, i, v);
+            }
+            finish_dest(fx, d);
+        }
         "simd_fma" | "simd_relaxed_fma" => {
             let (x, y, z) = (op(fx, 0), op(fx, 1), op(fx, 2));
             let l = lanes(fx, x.layout().ty);

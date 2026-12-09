@@ -153,6 +153,11 @@ jobs:
           PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
         run: tests/run_simd_transcendental.sh
 
+      - name: Test SIMD funnel shifts
+        env:
+          PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
+        run: tests/run_simd_funnel_shift.sh
+
       - name: tests/run_wasm.sh
         env:
           PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
