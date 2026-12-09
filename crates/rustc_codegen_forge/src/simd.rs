@@ -4571,6 +4571,38 @@ fn codegen_x86_madd52<'tcx>(
     finish_dest(fx, d);
 }
 
+/// AVX-512 `vpermi2{b,w,d,q,ps,pd}` (`permutex2var`): lane `i` of the
+/// result is lane `idx[i] mod 2n` of the concatenation of `a` and `b`, where
+/// `n` is the lane count; the higher index bits are ignored.
+fn codegen_x86_permi2var<'tcx>(fx: &mut FunctionCx<'_, '_, 'tcx>, args: &[Spanned<Operand<'tcx>>], ret: CPlace<'tcx>) {
+    let [a, idx, b] = [0, 1, 2].map(|i| codegen_operand(fx, &args[i].node));
+    let l = lanes(fx, a.layout().ty);
+    let il = lanes(fx, idx.layout().ty);
+    let size = a.layout().size.bytes();
+    let lane = l.layout.size.bytes();
+    let table = fx.create_stack_slot(2 * size as u32, 16);
+    let (pa, pb, pi) = (mem(fx, a), mem(fx, b), mem(fx, idx));
+    for (from, at) in [(pa, 0), (pb, size as i64)] {
+        for off in (0..size as i64).step_by(16) {
+            let v = from.offset_i64(fx, off).load(fx, Type::V128, MemFlags::default());
+            table.offset_i64(fx, at + off).store(fx, v, MemFlags::default());
+        }
+    }
+    let mut out = Vec::with_capacity(l.count as usize);
+    for i in 0..l.count {
+        let k = read_lane(fx, pi, &il, i);
+        let k = fx.bcx.int_cast(k, fx.ptr_ty(), false);
+        let k = fx.bcx.band_imm(k, 2 * l.count as i64 - 1);
+        let off = fx.bcx.imul_imm(k, lane as i64);
+        out.push(table.offset_value(fx, off).load(fx, l.ty, MemFlags::default()));
+    }
+    let d = dest(fx, ret);
+    for (i, v) in out.into_iter().enumerate() {
+        write_lane(fx, d.ptr, &l, i as u64, v);
+    }
+    finish_dest(fx, d);
+}
+
 fn sha_not(fx: &mut FunctionCx<'_, '_, '_>, v: Value) -> Value {
     let ones = fx.bcx.iconst(Type::I32, -1);
     fx.bcx.bxor(v, ones)
@@ -4929,6 +4961,10 @@ fn codegen_x86_intrinsic_call<'tcx>(
     }
     if let Some(width) = rest.strip_prefix("avx512.vpmadd52h.uq.") {
         codegen_x86_madd52(fx, true, width, args, ret);
+        return;
+    }
+    if rest.starts_with("avx512.vpermi2var.") {
+        codegen_x86_permi2var(fx, args, ret);
         return;
     }
     if matches!(rest, "pclmulqdq" | "pclmulqdq.256" | "pclmulqdq.512") {
