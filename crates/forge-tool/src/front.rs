@@ -5500,7 +5500,7 @@ pub fn store_cmd(args: &[String]) -> i32 {
     0
 }
 
-/// `forge du [DIR]`: what a directory really costs on disk, given that
+/// `forge du [DIR]...`: what a directory really costs on disk, given that
 /// cloned files share their blocks with the store.
 pub fn du_cmd(args: &[String]) -> i32 {
     fn walk(dir: &Path, seen: &mut HashSet<(u64, u64)>, total: &mut (u64, u64, bool)) {
@@ -5531,11 +5531,11 @@ pub fn du_cmd(args: &[String]) -> i32 {
         }
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("usage: forge du [DIR]");
+        println!("usage: forge du [DIR]...");
         return 0;
     }
     if let Some(opt) = args.iter().find(|a| a.starts_with('-')) {
-        eprintln!("forge du: unknown option {opt}\nusage: forge du [DIR]");
+        eprintln!("forge du: unknown option {opt}\nusage: forge du [DIR]...");
         return 2;
     }
     let dirs: Vec<PathBuf> = if args.is_empty() { vec![PathBuf::from("target")] } else { args.iter().map(PathBuf::from).collect() };

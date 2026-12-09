@@ -392,10 +392,10 @@ Run in a git worktree that has no target directory yet. It clones the dependenci
 ## `forge du`
 
 ```sh
-forge du [DIR]
+forge du [DIR]...
 ```
 
-Shows the real disk use of a target directory. Plain `du` counts every clone as a full copy. On macOS, `forge du` asks APFS how many bytes each file owns exclusively; on Linux, it uses FIEMAP to distinguish shared extents from private ones. On Unix filesystems that cannot report shared blocks, it says so and counts their allocated blocks as exclusive.
+Shows the real disk use of each target directory given (default: `target`). Plain `du` counts every clone as a full copy. On macOS, `forge du` asks APFS how many bytes each file owns exclusively; on Linux, it uses FIEMAP to distinguish shared extents from private ones. On Unix filesystems that cannot report shared blocks, it says so and counts their allocated blocks as exclusive.
 
 ## `forge install`
 

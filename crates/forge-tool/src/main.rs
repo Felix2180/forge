@@ -10,7 +10,7 @@
 //! forge test --fast [-j N] ...       # every test in its own process, in parallel
 //! forge store status | gc | verify | explain | path | config | s3 check  # the shared build store
 //! forge worktree seed [FROM]         # reuse another worktree's target dir
-//! forge du [DIR]                     # real disk use of a target dir
+//! forge du [DIR]...                  # real disk use of target dirs
 //! forge dist [--targets LIST]        # release archives + SHA256SUMS per target
 //! forge cross TARGET [build|test|..] # a cargo command for another target
 //! forge setup [--backend PATH]       # install plugin + binary in ~/.forge
@@ -134,7 +134,7 @@ fn usage() -> ExitCode {
          \x20                  of --explain-misses builds)\n\
          \x20 forge store config [set [--project [DIR]] PATH | unset [--project [DIR]]]\n\
          \x20 forge store config set --max-size N[K|M|G] | unset --max-size   collect the store after builds\n\
-         \x20 forge du [DIR]                     real disk use of a target dir\n\
+         \x20 forge du [DIR]...                  real disk use of target dirs (default: target)\n\
          \x20 forge worktree seed [FROM] [--force]   clone another worktree's dependencies into target (Unix)\n\
          \x20 forge dist [--targets LIST] [--out-dir DIR] [--format auto|tar.gz|zip|none] [--dry-run] [--json]\n\
          \x20                                    build the package for each target (macos-arm64, linux-x64,\n\
