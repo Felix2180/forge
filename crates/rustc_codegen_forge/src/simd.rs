@@ -2353,6 +2353,10 @@ pub(crate) fn codegen_llvm_intrinsic_call<'tcx>(
         ret.write_cvalue(fx, CValue::by_val(r, ret.layout()));
         return;
     }
+    if is_wasm32(fx) && let Some(rest) = name.strip_prefix("llvm.wasm.") {
+        codegen_wasm_simd128(fx, name, rest, args, ret, span);
+        return;
+    }
     // x86: spin-loop hint and fences.
     match name {
         "llvm.x86.sse2.pause" => return,
@@ -4569,6 +4573,122 @@ fn codegen_x86_madd52<'tcx>(
         d.ptr.offset_i64(fx, 8 * i as i64).store(fx, v, MemFlags::default());
     }
     finish_dest(fx, d);
+}
+
+/// `llvm.wasm.*` SIMD128 intrinsics of `core::arch::wasm32` (`u8x16_bitmask`,
+/// `i8x16_swizzle`, `v128_any_true`, ...; memchr's simd128 path uses
+/// `bitmask`). The ones the wasm backend has an instruction for become that
+/// instruction; the others are computed lane by lane.
+fn codegen_wasm_simd128<'tcx>(
+    fx: &mut FunctionCx<'_, '_, 'tcx>,
+    name: &str,
+    rest: &str,
+    args: &[Spanned<Operand<'tcx>>],
+    ret: CPlace<'tcx>,
+    span: Span,
+) {
+    let op = |fx: &mut FunctionCx<'_, '_, 'tcx>, i: usize| codegen_operand(fx, &args[i].node);
+    let arg_vt = |fx: &mut FunctionCx<'_, '_, 'tcx>, i: usize| {
+        let t = fx.monomorphize(args[i].node.ty(fx.mir, fx.tcx));
+        vec_ty(fx, t).filter(|vt| vt.bytes == 16)
+    };
+    let (base, _) = rest.split_once(".v").unwrap_or((rest, ""));
+    match base {
+        "bitmask" | "anytrue" | "alltrue" => {
+            let Some(vt) = arg_vt(fx, 0) else { fx.tcx.dcx().span_fatal(span, format!("unexpected operand of `{name}`")) };
+            let x = op(fx, 0);
+            let v = load_v(fx, x, vt);
+            let m = match base {
+                "bitmask" => fx.bcx.vbitmask(vt.shape, v),
+                _ => {
+                    // A lane is true when it is not zero.
+                    let zero = fx.bcx.vconst(0);
+                    let is_zero = fx.bcx.vicmp(IntCC::Eq, vt.shape, v, zero);
+                    let zeros = fx.bcx.vbitmask(vt.shape, is_zero);
+                    let all = (1i64 << vt.count) - 1;
+                    let cc = if base == "anytrue" { IntCC::Ne } else { IntCC::Eq };
+                    let c = fx.bcx.icmp_imm(cc, zeros, if base == "anytrue" { all } else { 0 });
+                    fx.bcx.int_cast(c, Type::I32, false)
+                }
+            };
+            ret.write_cvalue(fx, CValue::by_val(m, ret.layout()));
+        }
+        "swizzle" | "bitselect" => {
+            let Some(vt) = arg_vt(fx, 0) else { fx.tcx.dcx().span_fatal(span, format!("unexpected operand of `{name}`")) };
+            let (x, y) = (op(fx, 0), op(fx, 1));
+            let (a, b) = (load_v(fx, x, vt), load_v(fx, y, vt));
+            let v = if base == "swizzle" {
+                fx.bcx.vbinary(BinaryOp::Swizzle, VecShape::I8x16, a, b)
+            } else {
+                // Bits of `a` where `c` is set, of `b` elsewhere.
+                let z = op(fx, 2);
+                let c = load_v(fx, z, vt);
+                let t = fx.bcx.vbinary(BinaryOp::Band, vt.shape, a, c);
+                let nc = fx.bcx.vunary(UnaryOp::Bnot, vt.shape, c);
+                let f = fx.bcx.vbinary(BinaryOp::Band, vt.shape, b, nc);
+                fx.bcx.vbinary(BinaryOp::Bor, vt.shape, t, f)
+            };
+            store_v(fx, ret, v, vt);
+        }
+        "avgr.unsigned" | "extadd.pairwise.signed" | "extadd.pairwise.unsigned" | "q15mulr.sat.signed" | "dot" => {
+            // Lanes are computed in `i32` (the `i64` of products for `dot`
+            // fits: two `i16 * i16` products wrap like `i32x4.dot_i16x8_s`).
+            let x = op(fx, 0);
+            let al = lanes(fx, x.layout().ty);
+            let rl = lanes(fx, ret.layout().ty);
+            let pa = mem(fx, x);
+            let pb = if args.len() > 1 {
+                let y = op(fx, 1);
+                Some(mem(fx, y))
+            } else {
+                None
+            };
+            let signed = !base.ends_with("unsigned");
+            let d = dest(fx, ret);
+            let wide = |fx: &mut FunctionCx<'_, '_, 'tcx>, p: Pointer, i: u64| {
+                let v = read_lane(fx, p, &al, i);
+                fx.bcx.int_cast(v, Type::I32, signed)
+            };
+            for i in 0..rl.count {
+                let v = match base {
+                    "avgr.unsigned" => {
+                        let (a, b) = (wide(fx, pa, i), wide(fx, pb.unwrap(), i));
+                        let s = fx.bcx.iadd(a, b);
+                        let s = fx.bcx.iadd_imm(s, 1);
+                        let one = fx.bcx.iconst(Type::I32, 1);
+                        fx.bcx.ushr(s, one)
+                    }
+                    "q15mulr.sat.signed" => {
+                        let (a, b) = (wide(fx, pa, i), wide(fx, pb.unwrap(), i));
+                        let p = fx.bcx.imul(a, b);
+                        let p = fx.bcx.iadd_imm(p, 0x4000);
+                        let fifteen = fx.bcx.iconst(Type::I32, 15);
+                        let p = fx.bcx.sshr(p, fifteen);
+                        // Only `-32768 * -32768` overflows.
+                        let over = fx.bcx.icmp_imm(IntCC::Sgt, p, 0x7fff);
+                        let max = fx.bcx.iconst(Type::I32, 0x7fff);
+                        fx.bcx.select(over, max, p)
+                    }
+                    "dot" => {
+                        let pb = pb.unwrap();
+                        let (a0, b0) = (wide(fx, pa, 2 * i), wide(fx, pb, 2 * i));
+                        let (a1, b1) = (wide(fx, pa, 2 * i + 1), wide(fx, pb, 2 * i + 1));
+                        let p0 = fx.bcx.imul(a0, b0);
+                        let p1 = fx.bcx.imul(a1, b1);
+                        fx.bcx.iadd(p0, p1)
+                    }
+                    _ => {
+                        let (a0, a1) = (wide(fx, pa, 2 * i), wide(fx, pa, 2 * i + 1));
+                        fx.bcx.iadd(a0, a1)
+                    }
+                };
+                let v = fx.bcx.int_cast(v, rl.ty, false);
+                write_lane(fx, d.ptr, &rl, i, v);
+            }
+            finish_dest(fx, d);
+        }
+        _ => fx.tcx.dcx().span_fatal(span, format!("LLVM intrinsic `{name}` is not supported by rustc_codegen_forge")),
+    }
 }
 
 fn sha_not(fx: &mut FunctionCx<'_, '_, '_>, v: Value) -> Value {

@@ -158,6 +158,11 @@ jobs:
           PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
         run: tests/run_wasm.sh
 
+      - name: Test wasm32 SIMD128 intrinsics
+        env:
+          PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
+        run: tests/run_wasm_simd128_intrinsics.sh
+
       - name: Run LTO end-to-end tests with the release backend
         env:
           FORGE_BACKEND: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
