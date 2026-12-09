@@ -94,6 +94,13 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: tests/run_x86_ifma.sh
 
+      - name: Test x86-64 AVX-512 variable shifts on Linux x86-64
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        env:
+          PLUGIN: ${{ github.workspace }}/target-plugin/release/${{ matrix.plugin }}
+          TARGET: ${{ matrix.target }}
+        run: tests/run_x86_avx512_variable_shifts.sh
+
       - name: Test x86-64 CPUID, AES-NI, SHA-NI, and CRC32C on Linux x86-64
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         env:

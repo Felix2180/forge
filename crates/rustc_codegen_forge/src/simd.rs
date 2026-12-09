@@ -5150,6 +5150,12 @@ fn codegen_x86_intrinsic_call<'tcx>(
     }
     let (feature, base) = rest.split_once('.').unwrap_or((rest, ""));
     let base = base.trim_end_matches(".128").trim_end_matches(".256");
+    // The AVX-512 variable shifts (all widths, plus the word and signed
+    // qword forms AVX2 lacks) are the AVX2 ones on more lanes.
+    let base = match (feature, base.trim_end_matches(".512")) {
+        ("avx512", v @ ("psllv.d" | "psllv.q" | "psllv.w" | "psrlv.d" | "psrlv.q" | "psrlv.w" | "psrav.d" | "psrav.q" | "psrav.w")) => v,
+        _ => base,
+    };
     // `_mm256_zeroupper`/`_mm256_zeroall` only avoid SSE/AVX transition
     // penalties; no Rust value depends on them, so they compile to nothing.
     // On Win64, `std_detect` reports AVX, so code guarded by it (rand_chacha,
@@ -5308,7 +5314,7 @@ fn codegen_x86_intrinsic_call<'tcx>(
         }
         // Per-lane variable shifts: a count of the lane width or more gives 0
         // (sign fill for psrav).
-        "psllv.d" | "psllv.q" | "psrlv.d" | "psrlv.q" | "psrav.d" => {
+        "psllv.d" | "psllv.q" | "psllv.w" | "psrlv.d" | "psrlv.q" | "psrlv.w" | "psrav.d" | "psrav.q" | "psrav.w" => {
             let (x, y) = (op(fx, 0), op(fx, 1));
             let l = lanes(fx, x.layout().ty);
             let (px, py) = (mem(fx, x), mem(fx, y));
@@ -5321,12 +5327,12 @@ fn codegen_x86_intrinsic_call<'tcx>(
                 let n = read_lane(fx, py, &l, i);
                 let wide = fx.bcx.icmp_imm(IntCC::Uge, n, bits);
                 let in_range = fx.bcx.select(wide, top, n);
-                let v = match base {
-                    "psllv.d" | "psllv.q" => fx.bcx.ishl(a, in_range),
-                    "psrav.d" => fx.bcx.sshr(a, in_range),
+                let v = match &base[..4] {
+                    "psll" => fx.bcx.ishl(a, in_range),
+                    "psra" => fx.bcx.sshr(a, in_range),
                     _ => fx.bcx.ushr(a, in_range),
                 };
-                let v = if base == "psrav.d" { v } else { fx.bcx.select(wide, zero, v) };
+                let v = if base.starts_with("psra") { v } else { fx.bcx.select(wide, zero, v) };
                 write_lane(fx, d.ptr, &l, i, v);
             }
             finish_dest(fx, d);
